@@ -24,6 +24,10 @@ import com.fsck.k9.mailstore.LockableDatabase.DbCallback;
 import app.k9mail.legacy.message.extractors.PreviewResult.PreviewType;
 import net.thunderbird.feature.account.AccountId;
 import net.thunderbird.components.core.logging.Logger;
+import net.thunderbird.feature.mail.folder.LegacyFolderIdFactory;
+import net.thunderbird.feature.mail.folder.FolderId;
+import net.thunderbird.feature.mail.message.LegacyMessageIdFactory;
+import net.thunderbird.feature.mail.message.MessageId;
 import net.thunderbird.core.preference.GeneralSettingsManager;
 import net.thunderbird.feature.mail.message.list.LocalMessageUidPrefixProvider;
 
@@ -247,6 +251,10 @@ public class LocalMessage extends MimeMessage {
         return databaseId;
     }
 
+    public MessageId getId() {
+        return LegacyMessageIdFactory.INSTANCE.of(localStore.getAccountId().getValue(), databaseId);
+    }
+
     public boolean hasCachedDecryptedSubject() {
         return isSet(Flag.X_SUBJECT_DECRYPTED);
     }
@@ -394,7 +402,7 @@ public class LocalMessage extends MimeMessage {
     public MessageReference makeMessageReference() {
         if (messageReference == null) {
             AccountId accountId = getFolder().getAccountId();
-            long folderId = getFolder().getDatabaseId();
+            FolderId folderId = getFolder().getFolderId();
             messageReference = new MessageReference(accountId, folderId, mUid);
         }
         return messageReference;
