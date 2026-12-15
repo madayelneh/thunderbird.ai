@@ -750,8 +750,7 @@ class MessageViewFragment :
     }
 
     fun onMove() {
-        check(messagingController.isMoveCapable(account.id))
-        checkNotNull(message)
+        if (!messagingController.isMoveCapable(account.id)) return
 
         if (!messagingController.isMoveCapable(messageReference)) {
             Toast.makeText(activity, R.string.move_copy_cannot_copy_unsynced_message, Toast.LENGTH_LONG).show()
@@ -769,8 +768,7 @@ class MessageViewFragment :
     }
 
     fun onCopy() {
-        check(messagingController.isCopyCapable(account.id))
-        checkNotNull(message)
+        if (!messagingController.isCopyCapable(account.id)) return
 
         if (!messagingController.isCopyCapable(messageReference)) {
             Toast.makeText(activity, R.string.move_copy_cannot_copy_unsynced_message, Toast.LENGTH_LONG).show()
@@ -948,6 +946,7 @@ class MessageViewFragment :
     }
 
     fun onToggleRead() {
+        if (isOutbox) return
         val message = checkNotNull(this.message)
         val isMarkAsUnreadAction = message.isSet(Flag.SEEN)
 
@@ -959,6 +958,7 @@ class MessageViewFragment :
     }
 
     fun onToggleFlagged() {
+        if (isOutbox) return
         toggleFlag(Flag.FLAGGED)
     }
 
@@ -1066,6 +1066,9 @@ class MessageViewFragment :
 
     private val isMessageRead: Boolean
         get() = message?.isSet(Flag.SEEN) == true
+
+    val isMessageLoaded: Boolean
+        get() = message != null
 
     private val isCopyCapable: Boolean
         get() = !isOutbox && messagingController.isCopyCapable(account.id)
