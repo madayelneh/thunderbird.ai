@@ -1329,6 +1329,18 @@ public class MessageCompose extends BaseActivity implements OnClickListener,
             showPopupMenu(attachmentMenuAnchor);
         } else if (id == R.id.read_receipt) {
             onReadReceipt();
+        } else if (id == R.id.ai_compose) {
+            GeminiHelper.INSTANCE.showComposeAiMenu(
+                this,
+                subjectView.getText().toString(),
+                messageContentView.getText().toString(),
+                result -> {
+                    messageContentView.setText(result);
+                    messageContentView.setSelection(result.length());
+                    changesMadeSinceLastSave = true;
+                    return Unit.INSTANCE;
+                }
+            );
         } else {
             return super.onOptionsItemSelected(item);
         }
