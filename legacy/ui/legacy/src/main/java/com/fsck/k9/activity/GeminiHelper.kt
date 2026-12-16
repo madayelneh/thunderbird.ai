@@ -1,5 +1,6 @@
 package com.fsck.k9.activity
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.text.InputType
@@ -64,7 +65,7 @@ object GeminiHelper {
     }
 
     fun showComposeAiMenu(
-        activity: android.app.Activity,
+        activity: Activity,
         subject: String,
         currentBody: String,
         onResult: (String) -> Unit
@@ -104,7 +105,7 @@ object GeminiHelper {
     }
 
     private fun runPrompt(
-        activity: android.app.Activity,
+        activity: Activity,
         apiKey: String,
         instruction: String,
         subject: String,
