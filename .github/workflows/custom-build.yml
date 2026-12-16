@@ -52,3 +52,4 @@ jobs:
         with:
           name: Thunderbird-AI-APK
           path: app-thunderbird/build/outputs/apk/debug/*.apk
+          
