@@ -11,22 +11,32 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import kotlin.concurrent.thread
 
 object GeminiHelper {
     private const val PREFS_NAME = "thunderbird_ai_prefs"
     private const val KEY_API_KEY = "gemini_api_key"
-    private const val MODEL = "gemini-2.5-flash"
+    private const val KEY_MODEL = "gemini_model"
+    private const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     fun getApiKey(context: Context): String? {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_API_KEY, null)
-            ?.takeIf { it.isNotBlank() }
+            ?.replace("\\s".toRegex(), "")
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    fun getModel(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_MODEL, DEFAULT_MODEL)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: DEFAULT_MODEL
     }
 
     fun showKeyDialog(context: Context, onSaved: (() -> Unit)? = null) {
         val input = EditText(context).apply {
-            hint = "Paste Gemini API Key (AI Studio)"
+            hint = "Paste Gemini API Key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(getApiKey(context) ?: "")
         }
@@ -41,13 +51,38 @@ object GeminiHelper {
             .setMessage("Stored locally on your device only.")
             .setView(container)
             .setPositiveButton("Save") { _, _ ->
-                val key = input.text.toString().trim()
+                val key = input.text.toString().replace("\\s".toRegex(), "")
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString(KEY_API_KEY, key)
                     .apply()
-                Toast.makeText(context, "API Key saved", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "API Key saved (${key.length} chars)", Toast.LENGTH_SHORT).show()
                 if (key.isNotEmpty()) onSaved?.invoke()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showModelDialog(context: Context) {
+        val models = arrayOf(
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.8-flash",
+            "gemini-4-argon",
+            "gemini-flash-latest"
+        )
+        val current = getModel(context)
+        val checked = models.indexOf(current).coerceAtLeast(0)
+
+        AlertDialog.Builder(context)
+            .setTitle("Select Gemini Model")
+            .setSingleChoiceItems(models, checked) { dialog, which ->
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_MODEL, models[which])
+                    .apply()
+                Toast.makeText(context, "Model set to ${models[which]}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -67,20 +102,28 @@ object GeminiHelper {
             return
         }
 
+        val currentModel = getModel(activity)
         val options = arrayOf(
             "Draft reply / email from subject",
             "Polish & fix grammar",
             "Make shorter & more direct",
             "Make more professional",
+            "Model: $currentModel",
             "Change Gemini API Key"
         )
 
         AlertDialog.Builder(activity)
             .setTitle("Gemini AI Compose")
             .setItems(options) { _, which ->
-                if (which == 4) {
-                    showKeyDialog(activity)
-                    return@setItems
+                when (which) {
+                    4 -> {
+                        showModelDialog(activity)
+                        return@setItems
+                    }
+                    5 -> {
+                        showKeyDialog(activity)
+                        return@setItems
+                    }
                 }
                 val instruction = when (which) {
                     0 -> "Write a clear, natural email body based on this subject and context. Output ONLY the email body text with no subject line or commentary."
@@ -88,7 +131,7 @@ object GeminiHelper {
                     2 -> "Rewrite this email to be concise and direct. Output ONLY the revised email text."
                     else -> "Rewrite this email in a polite, professional tone. Output ONLY the revised email text."
                 }
-                runPrompt(activity, apiKey, instruction, subject, currentBody, onResult)
+                runPrompt(activity, apiKey, currentModel, instruction, subject, currentBody, onResult)
             }
             .show()
     }
@@ -96,12 +139,13 @@ object GeminiHelper {
     private fun runPrompt(
         activity: Activity,
         apiKey: String,
+        model: String,
         instruction: String,
         subject: String,
         body: String,
         onResult: (String) -> Unit
     ) {
-        Toast.makeText(activity, "Generating with Gemini...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "Generating with $model...", Toast.LENGTH_SHORT).show()
 
         val fullPrompt = buildString {
             appendLine(instruction)
@@ -120,7 +164,8 @@ object GeminiHelper {
         thread {
             var connection: HttpURLConnection? = null
             try {
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey")
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey")
                 connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 30_000
@@ -139,7 +184,12 @@ object GeminiHelper {
 
                 activity.runOnUiThread {
                     if (code !in 200..299) {
-                        Toast.makeText(activity, "Gemini error ($code)", Toast.LENGTH_LONG).show()
+                        val detail = try {
+                            JSONObject(raw).getJSONObject("error").getString("message")
+                        } catch (_: Exception) {
+                            raw.take(140)
+                        }
+                        Toast.makeText(activity, "Gemini error ($code): $detail", Toast.LENGTH_LONG).show()
                         return@runOnUiThread
                     }
                     try {
