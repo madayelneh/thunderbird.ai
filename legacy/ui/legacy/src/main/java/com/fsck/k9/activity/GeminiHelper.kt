@@ -7,27 +7,16 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
-import java.util.concurrent.TimeUnit
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 object GeminiHelper {
     private const val PREFS_NAME = "thunderbird_ai_prefs"
     private const val KEY_API_KEY = "gemini_api_key"
     private const val MODEL = "gemini-2.5-flash"
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
 
     fun getApiKey(context: Context): String? {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -126,25 +115,31 @@ object GeminiHelper {
                     JSONObject().put("text", fullPrompt)
                 ))
             ))
-        }
+        }.toString()
 
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        client.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                activity.runOnUiThread {
-                    Toast.makeText(activity, "Network error: ${e.message}", Toast.LENGTH_LONG).show()
+        thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey")
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 30_000
+                    readTimeout = 60_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 }
-            }
 
-            override fun onResponse(call: Call, response: Response) {
-                val raw = response.body?.string().orEmpty()
+                connection.outputStream.use { os ->
+                    os.write(payload.toByteArray(Charsets.UTF_8))
+                }
+
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
                 activity.runOnUiThread {
-                    if (!response.isSuccessful) {
-                        Toast.makeText(activity, "Gemini error (${response.code})", Toast.LENGTH_LONG).show()
+                    if (code !in 200..299) {
+                        Toast.makeText(activity, "Gemini error ($code)", Toast.LENGTH_LONG).show()
                         return@runOnUiThread
                     }
                     try {
@@ -161,7 +156,13 @@ object GeminiHelper {
                         Toast.makeText(activity, "Parse error: ${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    Toast.makeText(activity, "Network error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                connection?.disconnect()
             }
-        })
+        }
     }
 }
