@@ -64,4 +64,9 @@
         android:title="@string/disable_inline_pgp"
         app:showAsAction="never"
         />
+    <item
+        android:id="@+id/ai_compose"
+        android:title="Gemini AI"
+        app:showAsAction="ifRoom"
+        />
 </menu>
