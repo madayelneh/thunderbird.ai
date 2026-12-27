@@ -230,8 +230,13 @@ object GeminiHelper {
         onResult: (String) -> Unit
     ) {
         if (!isSuccess(code)) {
+            val detail = try {
+                JSONObject(raw).getJSONObject("error").getString("message")
+            } catch (_: JSONException) {
+                raw.take(ERROR_DETAIL_MAX_LENGTH)
+            }
             Toast.makeText(
-                activity, "Gemini error ($code): ${errorDetail(raw)}", Toast.LENGTH_LONG
+                activity, "Gemini error ($code): $detail", Toast.LENGTH_LONG
             ).show()
             return
         }
@@ -241,14 +246,6 @@ object GeminiHelper {
             Toast.makeText(
                 activity, "Parse error: ${e.message}", Toast.LENGTH_LONG
             ).show()
-        }
-    }
-
-    private fun errorDetail(raw: String): String {
-        return try {
-            JSONObject(raw).getJSONObject("error").getString("message")
-        } catch (_: JSONException) {
-            raw.take(ERROR_DETAIL_MAX_LENGTH)
         }
     }
 
