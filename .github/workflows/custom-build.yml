@@ -8,6 +8,8 @@ on:
       - 'legacy/ui/legacy/src/main/java/com/fsck/k9/activity/GeminiHelper.kt'
       - 'legacy/ui/legacy/src/main/java/com/fsck/k9/activity/MessageCompose.java'
       - 'legacy/ui/legacy/src/main/res/menu/message_compose_option.xml'
+      - 'legacy/ui/legacy/src/main/res/values/strings.xml'
+      - '.github/workflows/custom-build.yml'
   schedule:
     # Auto-syncs upstream Mozilla changes every Sunday at 3:00 AM EST (08:00 UTC)
     - cron: '0 8 * * 0'
@@ -20,7 +22,7 @@ jobs:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Pull upstream Thunderbird updates
@@ -29,7 +31,35 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/thunderbird/thunderbird-android.git
           git fetch upstream main
-          git merge upstream/main --no-edit
+          pre_merge="$(git rev-parse HEAD)"
+          if git merge --no-commit --no-ff upstream/main; then
+            merge_ok=1
+          else
+            merge_ok=0
+          fi
+          # The built-in Actions token cannot push changes to workflow files,
+          # so always keep this fork's .github/workflows as-is. Resolve any
+          # workflow conflicts in our favour, and drop workflow files that
+          # upstream added.
+          git restore --source="$pre_merge" --staged --worktree -- .github/workflows || true
+          for f in .github/workflows/*; do
+            if ! git cat-file -e "$pre_merge:$f" 2>/dev/null; then
+              git rm -f --ignore-unmatch "$f" >/dev/null 2>&1 || rm -f "$f"
+            fi
+          done
+          git add -A .github/workflows
+          if [ "$merge_ok" -eq 0 ]; then
+            conflicts="$(git diff --name-only --diff-filter=U)"
+            if [ -n "$conflicts" ]; then
+              echo "::error::Upstream merge has conflicts outside .github/workflows that need a manual fix:"
+              echo "$conflicts"
+              git merge --abort || true
+              exit 1
+            fi
+          fi
+          if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+            git commit --no-edit
+          fi
           git push origin main
 
   build-apk:
@@ -37,18 +67,13 @@ jobs:
     if: always() && (needs.sync-upstream.result == 'success' || needs.sync-upstream.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Gradle environment (JDK 21)
+        uses: ./.github/actions/setup-gradle
       - name: Build Thunderbird Debug APK
         run: ./gradlew :app-thunderbird:assembleFossDebug
       - name: Upload Private APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Thunderbird-AI-APK
           path: app-thunderbird/build/outputs/apk/foss/debug/*.apk
