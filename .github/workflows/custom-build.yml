@@ -77,3 +77,15 @@ jobs:
         with:
           name: Thunderbird-AI-APK
           path: app-thunderbird/build/outputs/apk/foss/debug/*.apk
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="ai-build-${{ github.run_number }}"
+          title="Thunderbird AI build ${{ github.run_number }} ($(date -u +%Y-%m-%d))"
+          notes="Automated FOSS debug build of the Thunderbird AI fork from commit ${{ github.sha }}. Trigger: ${{ github.event_name }}."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" app-thunderbird/build/outputs/apk/foss/debug/*.apk --clobber
+          else
+            gh release create "$tag" app-thunderbird/build/outputs/apk/foss/debug/*.apk --title "$title" --notes "$notes" --target "${{ github.sha }}"
+          fi
