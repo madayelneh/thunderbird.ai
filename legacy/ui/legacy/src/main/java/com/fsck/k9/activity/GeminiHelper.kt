@@ -56,7 +56,9 @@ object GeminiHelper {
                     .edit()
                     .putString(KEY_API_KEY, key)
                     .apply()
-                Toast.makeText(context, "API Key saved (${key.length} chars)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context, "API Key saved (${key.length} chars)", Toast.LENGTH_SHORT
+                ).show()
                 if (key.isNotEmpty()) onSaved?.invoke()
             }
             .setNegativeButton("Cancel", null)
@@ -81,7 +83,9 @@ object GeminiHelper {
                     .edit()
                     .putString(KEY_MODEL, models[which])
                     .apply()
-                Toast.makeText(context, "Model set to ${models[which]}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context, "Model set to ${models[which]}", Toast.LENGTH_SHORT
+                ).show()
                 dialog.dismiss()
             }
             .setNegativeButton("Cancel", null)
@@ -116,22 +120,28 @@ object GeminiHelper {
             .setTitle("Gemini AI Compose")
             .setItems(options) { _, which ->
                 when (which) {
-                    4 -> {
+                    options.lastIndex - 1 -> {
                         showModelDialog(activity)
                         return@setItems
                     }
-                    5 -> {
+                    options.lastIndex -> {
                         showKeyDialog(activity)
                         return@setItems
                     }
                 }
                 val instruction = when (which) {
-                    0 -> "Write a clear, natural email body based on this subject and context. Output ONLY the email body text with no subject line or commentary."
-                    1 -> "Fix grammar, spelling, and flow while keeping the exact meaning and tone. Output ONLY the revised email text."
-                    2 -> "Rewrite this email to be concise and direct. Output ONLY the revised email text."
-                    else -> "Rewrite this email in a polite, professional tone. Output ONLY the revised email text."
+                    0 -> "Write a clear, natural email body based on this subject and context. " +
+                        "Output ONLY the email body text with no subject line or commentary."
+                    1 -> "Fix grammar, spelling, and flow while keeping the exact meaning " +
+                        "and tone. Output ONLY the revised email text."
+                    2 -> "Rewrite this email to be concise and direct. " +
+                        "Output ONLY the revised email text."
+                    else -> "Rewrite this email in a polite, professional tone. " +
+                        "Output ONLY the revised email text."
                 }
-                runPrompt(activity, apiKey, currentModel, instruction, subject, currentBody, onResult)
+                runPrompt(
+                    activity, apiKey, currentModel, instruction, subject, currentBody, onResult
+                )
             }
             .show()
     }
@@ -165,7 +175,9 @@ object GeminiHelper {
             var connection: HttpURLConnection? = null
             try {
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey")
+                val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" +
+                    "$model:generateContent?key=$encodedKey"
+                val url = URL(endpoint)
                 connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 30_000
@@ -179,7 +191,11 @@ object GeminiHelper {
                 }
 
                 val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val stream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
                 val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
 
                 activity.runOnUiThread {
@@ -189,7 +205,9 @@ object GeminiHelper {
                         } catch (_: Exception) {
                             raw.take(140)
                         }
-                        Toast.makeText(activity, "Gemini error ($code): $detail", Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            activity, "Gemini error ($code): $detail", Toast.LENGTH_LONG
+                        ).show()
                         return@runOnUiThread
                     }
                     try {
@@ -203,12 +221,16 @@ object GeminiHelper {
                             .trim()
                         onResult(text)
                     } catch (e: Exception) {
-                        Toast.makeText(activity, "Parse error: ${e.message}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            activity, "Parse error: ${e.message}", Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    Toast.makeText(activity, "Network error: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        activity, "Network error: ${e.message}", Toast.LENGTH_LONG
+                    ).show()
                 }
             } finally {
                 connection?.disconnect()
