@@ -8,7 +8,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -19,6 +21,9 @@ object GeminiHelper {
     private const val KEY_API_KEY = "gemini_api_key"
     private const val KEY_MODEL = "gemini_model"
     private const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    private const val CONNECT_TIMEOUT_MS = 30_000
+    private const val READ_TIMEOUT_MS = 60_000
+    private const val ERROR_DETAIL_MAX_LENGTH = 140
 
     fun getApiKey(context: Context): String? {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -156,85 +161,105 @@ object GeminiHelper {
         onResult: (String) -> Unit
     ) {
         Toast.makeText(activity, "Generating with $model...", Toast.LENGTH_SHORT).show()
-
-        val fullPrompt = buildString {
-            appendLine(instruction)
-            if (subject.isNotBlank()) appendLine("\nSubject: $subject")
-            if (body.isNotBlank()) appendLine("\nCurrent Draft / Quoted Text:\n$body")
-        }
-
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().put(
-                JSONObject().put("parts", JSONArray().put(
-                    JSONObject().put("text", fullPrompt)
-                ))
-            ))
-        }.toString()
-
+        val payload = buildPayload(instruction, subject, body)
         thread {
-            var connection: HttpURLConnection? = null
             try {
-                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-                val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" +
-                    "$model:generateContent?key=$encodedKey"
-                val url = URL(endpoint)
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 30_000
-                    readTimeout = 60_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                }
-
-                connection.outputStream.use { os ->
-                    os.write(payload.toByteArray(Charsets.UTF_8))
-                }
-
-                val code = connection.responseCode
-                val stream = if (code in 200..299) {
-                    connection.inputStream
-                } else {
-                    connection.errorStream
-                }
-                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-
-                activity.runOnUiThread {
-                    if (code !in 200..299) {
-                        val detail = try {
-                            JSONObject(raw).getJSONObject("error").getString("message")
-                        } catch (_: Exception) {
-                            raw.take(140)
-                        }
-                        Toast.makeText(
-                            activity, "Gemini error ($code): $detail", Toast.LENGTH_LONG
-                        ).show()
-                        return@runOnUiThread
-                    }
-                    try {
-                        val text = JSONObject(raw)
-                            .getJSONArray("candidates")
-                            .getJSONObject(0)
-                            .getJSONObject("content")
-                            .getJSONArray("parts")
-                            .getJSONObject(0)
-                            .getString("text")
-                            .trim()
-                        onResult(text)
-                    } catch (e: Exception) {
-                        Toast.makeText(
-                            activity, "Parse error: ${e.message}", Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            } catch (e: Exception) {
+                val (code, raw) = executeRequest(apiKey, model, payload)
+                activity.runOnUiThread { handleResponse(activity, code, raw, onResult) }
+            } catch (e: IOException) {
                 activity.runOnUiThread {
                     Toast.makeText(
                         activity, "Network error: ${e.message}", Toast.LENGTH_LONG
                     ).show()
                 }
-            } finally {
-                connection?.disconnect()
             }
         }
+    }
+
+    private fun buildPayload(instruction: String, subject: String, body: String): String {
+        val fullPrompt = buildString {
+            appendLine(instruction)
+            if (subject.isNotBlank()) appendLine("\nSubject: $subject")
+            if (body.isNotBlank()) appendLine("\nCurrent Draft / Quoted Text:\n$body")
+        }
+        return JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", fullPrompt))
+                    )
+                )
+            )
+        }.toString()
+    }
+
+    private fun executeRequest(apiKey: String, model: String, payload: String): Pair<Int, String> {
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" +
+            "$model:generateContent?key=$encodedKey"
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { os ->
+                os.write(payload.toByteArray(Charsets.UTF_8))
+            }
+            val code = connection.responseCode
+            val stream = if (isSuccess(code)) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            return code to raw
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun isSuccess(code: Int): Boolean {
+        return code in HttpURLConnection.HTTP_OK until HttpURLConnection.HTTP_MULT_CHOICE
+    }
+
+    private fun handleResponse(
+        activity: Activity,
+        code: Int,
+        raw: String,
+        onResult: (String) -> Unit
+    ) {
+        if (!isSuccess(code)) {
+            Toast.makeText(
+                activity, "Gemini error ($code): ${errorDetail(raw)}", Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        try {
+            onResult(parseResponseText(raw))
+        } catch (e: JSONException) {
+            Toast.makeText(
+                activity, "Parse error: ${e.message}", Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun errorDetail(raw: String): String {
+        return try {
+            JSONObject(raw).getJSONObject("error").getString("message")
+        } catch (_: JSONException) {
+            raw.take(ERROR_DETAIL_MAX_LENGTH)
+        }
+    }
+
+    private fun parseResponseText(raw: String): String {
+        return JSONObject(raw)
+            .getJSONArray("candidates")
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
+            .trim()
     }
 }
